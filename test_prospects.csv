@@ -1,0 +1,6 @@
+phone number,ignore e164 validation,first_name,last_name,company_name,role,industry,email,location
++12136064730,false,Dion,Berisha,Acme Marketing Agency,Owner,Marketing,dion@finishmaker.com,Prishtina
++12136064730,false,Dion,Berisha,Tech Solutions Inc,CTO,SaaS,dion@finishmaker.com,Prishtina
++12136064730,false,Dion,Berisha,Digital Growth Co,Operations Manager,Marketing,dion@finishmaker.com,Prishtina
++12136064730,false,Dion,Berisha,Creative Studio,Founder,Marketing,dion@finishmaker.com,Prishtina
++12136064730,false,Dion,Berisha,Innovation Labs,CEO,SaaS,dion@finishmaker.com,Prishtina
