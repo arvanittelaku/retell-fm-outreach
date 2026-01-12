@@ -159,14 +159,41 @@ app.get("/health", healthLimiter, async (req, res) => {
 // Note: Signature verification is enabled - requires RETELL_WEBHOOK_SECRET to be set
 app.post("/webhook", webhookLimiter, verifyWebhookSignature, async (req, res) => {
   try {
+    // COMPREHENSIVE LOGGING - Log EVERYTHING about the webhook request
+    console.log(`\n${'='.repeat(80)}`);
+    console.log(`[${req.id || 'no-id'}] 🔔 WEBHOOK RECEIVED`);
+    console.log(`${'='.repeat(80)}`);
+    console.log(`[${req.id || 'no-id'}] 📋 Request Method: ${req.method}`);
+    console.log(`[${req.id || 'no-id'}] 📋 Request URL: ${req.url}`);
+    console.log(`[${req.id || 'no-id'}] 📋 Request IP: ${req.ip}`);
+    console.log(`[${req.id || 'no-id'}] 📋 Request Timestamp: ${new Date().toISOString()}`);
+    console.log(`[${req.id || 'no-id'}] 📋 Request Headers (keys only):`, Object.keys(req.headers));
+    console.log(`[${req.id || 'no-id'}] 📋 Request Body Type:`, typeof req.body);
+    console.log(`[${req.id || 'no-id'}] 📋 Request Body Keys:`, req.body ? Object.keys(req.body) : 'null');
+    if (req.body && req.body.call) {
+      console.log(`[${req.id || 'no-id'}] 📋 Call Object Keys:`, Object.keys(req.body.call));
+      console.log(`[${req.id || 'no-id'}] 📋 Call ID:`, req.body.call.call_id);
+      console.log(`[${req.id || 'no-id'}] 📋 Has tool_calls:`, !!req.body.call.tool_calls);
+      console.log(`[${req.id || 'no-id'}] 📋 Tool calls count:`, req.body.call.tool_calls?.length || 0);
+      if (req.body.call.tool_calls && req.body.call.tool_calls.length > 0) {
+        console.log(`[${req.id || 'no-id'}] 📋 First tool call structure:`, JSON.stringify(req.body.call.tool_calls[0], null, 2));
+      }
+    }
+    console.log(`${'='.repeat(80)}\n`);
+    
     const { event, call } = req.body;
     
-    console.log(`[${req.id || 'no-id'}] Received Retell webhook event: ${event} for call ${call?.call_id || 'unknown'}`);
+    if (!event) {
+      console.error(`[${req.id || 'no-id'}] ❌ ERROR: No event in webhook body`);
+      return res.status(400).json({ error: 'Missing event field' });
+    }
+    
+    console.log(`[${req.id || 'no-id'}] ✅ Received Retell webhook event: ${event} for call ${call?.call_id || 'unknown'}`);
     
     // Handle different Retell events
     switch (event) {
       case 'call_started':
-        console.log('Call started:', {
+        console.log(`[${req.id || 'no-id'}] 📞 Call started:`, {
           call_id: call.call_id,
           from: call.from_number,
           to: call.to_number,
@@ -176,30 +203,38 @@ app.post("/webhook", webhookLimiter, verifyWebhookSignature, async (req, res) =>
         break;
         
       case 'call_ended':
-        console.log('Call ended:', {
+        console.log(`[${req.id || 'no-id'}] 📞 Call ended:`, {
           call_id: call.call_id,
           duration: call.duration,
           end_reason: call.end_reason,
-          transcript: call.transcript
+          transcript_length: call.transcript?.length || 0,
+          has_metadata: !!call.metadata,
+          metadata_keys: call.metadata ? Object.keys(call.metadata) : [],
+          tool_calls_count: call.tool_calls?.length || 0
         });
+        // Log full call object for debugging (first 2000 chars)
+        console.log(`[${req.id || 'no-id'}] 📋 Full call object (truncated):`, JSON.stringify(call, null, 2).substring(0, 2000));
+        console.log(`[${req.id || 'no-id'}] 💾 Starting to save call summary...`);
         // Process call data and update GHL
         await processCallEnd(call);
+        console.log(`[${req.id || 'no-id'}] ✅ Call summary processing completed`);
         break;
         
       case 'call_analyzed':
-        console.log('Call analyzed:', call);
+        console.log(`[${req.id || 'no-id'}] 📊 Call analyzed:`, call);
         // Process analyzed call data
         await processCallAnalysis(call);
         break;
         
       default:
-        console.log('Unhandled Retell event:', event);
+        console.log(`[${req.id || 'no-id'}] ⚠️ Unhandled Retell event: ${event}`);
     }
     
-    res.status(200).json({ received: true });
+    res.status(200).json({ received: true, event, call_id: call?.call_id });
   } catch (error) {
-    console.error('Error processing webhook:', error);
-    res.status(500).json({ error: 'Webhook processing failed' });
+    console.error(`[${req.id || 'no-id'}] ❌ Error processing webhook:`, error);
+    console.error(`[${req.id || 'no-id'}] ❌ Error stack:`, error.stack);
+    res.status(500).json({ error: 'Webhook processing failed', message: error.message });
   }
 });
 
@@ -207,16 +242,43 @@ app.post("/webhook", webhookLimiter, verifyWebhookSignature, async (req, res) =>
 async function processCallEnd(call) {
   try {
     const GHLContacts = require('./ghl/contacts');
+    const { saveCallSummaryToCSV } = require('./utils/callSummary');
+    
     const contacts = new GHLContacts(
       process.env.GHL_API_KEY,
       process.env.GHL_LOCATION_ID
     );
     
     // Extract contact information from call
+    // Retell sends contact data in retell_llm_dynamic_variables (from CSV/API), not metadata
     const phoneNumber = call.direction === 'outbound' ? call.to_number : call.from_number;
-    const contactName = call.metadata?.contact_name || 'Unknown';
-    const contactEmail = call.metadata?.contact_email || '';
-    const companyName = call.metadata?.company_name || '';
+    
+    // Try retell_llm_dynamic_variables first (from CSV/API), then fall back to metadata
+    const dynamicVars = call.retell_llm_dynamic_variables || {};
+    const metadata = call.metadata || {};
+    
+    // Build contact name from first_name + last_name, or use contact_name
+    const firstName = dynamicVars.first_name || metadata.first_name || '';
+    const lastName = dynamicVars.last_name || metadata.last_name || '';
+    const contactName = dynamicVars.contact_name || metadata.contact_name || 
+                       (firstName && lastName ? `${firstName} ${lastName}` : firstName || lastName || 'Unknown');
+    
+    // Get email from dynamic variables or metadata
+    const contactEmail = dynamicVars.email || dynamicVars.contact_email || 
+                        metadata.email || metadata.contact_email || '';
+    
+    // Get company name
+    const companyName = dynamicVars.company_name || metadata.company_name || '';
+    
+    console.log(`[processCallEnd] Extracted contact info:`, {
+      phoneNumber,
+      contactName,
+      contactEmail,
+      companyName,
+      has_dynamic_vars: !!call.retell_llm_dynamic_variables,
+      has_metadata: !!call.metadata,
+      dynamic_vars_keys: call.retell_llm_dynamic_variables ? Object.keys(call.retell_llm_dynamic_variables) : []
+    });
     
     // Find or create contact in GHL
     const contact = await contacts.findOrCreateContact(
@@ -248,6 +310,9 @@ async function processCallEnd(call) {
       });
     }
     
+    // Save call summary to CSV
+    await saveCallSummaryToCSV(call);
+    
     console.log('Call data synced to GHL for contact:', contact.id);
   } catch (error) {
     console.error('Error processing call end:', error);
@@ -266,10 +331,25 @@ async function processCallAnalysis(call) {
     );
     
     // Extract contact information
+    // Retell sends contact data in retell_llm_dynamic_variables (from CSV/API), not metadata
     const phoneNumber = call.direction === 'outbound' ? call.to_number : call.from_number;
-    const contactName = call.metadata?.contact_name || 'Unknown';
-    const contactEmail = call.metadata?.contact_email || '';
-    const companyName = call.metadata?.company_name || '';
+    
+    // Try retell_llm_dynamic_variables first (from CSV/API), then fall back to metadata
+    const dynamicVars = call.retell_llm_dynamic_variables || {};
+    const metadata = call.metadata || {};
+    
+    // Build contact name from first_name + last_name, or use contact_name
+    const firstName = dynamicVars.first_name || metadata.first_name || '';
+    const lastName = dynamicVars.last_name || metadata.last_name || '';
+    const contactName = dynamicVars.contact_name || metadata.contact_name || 
+                       (firstName && lastName ? `${firstName} ${lastName}` : firstName || lastName || 'Unknown');
+    
+    // Get email from dynamic variables or metadata
+    const contactEmail = dynamicVars.email || dynamicVars.contact_email || 
+                        metadata.email || metadata.contact_email || '';
+    
+    // Get company name
+    const companyName = dynamicVars.company_name || metadata.company_name || '';
     
     // Find or get the contact
     let contact;

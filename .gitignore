@@ -42,3 +42,10 @@ ngrok
 dist/
 build/
 
+# Call summaries CSV (contains call data)
+call_summaries.csv
+
+# Google Sheets credentials (DO NOT COMMIT!)
+google-sheets-credentials.json
+server/google-sheets-credentials.json
+

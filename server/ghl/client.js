@@ -112,6 +112,18 @@ class GHLClient {
         return {};
       }
       
+      // Log the parsed result for debugging
+      if (result && Object.keys(result).length > 0) {
+        console.log('📋 Parsed GHL API response:', JSON.stringify(result, null, 2));
+      }
+      
+      // Also log raw response text for free-slots endpoint to debug
+      if (endpoint && endpoint.includes('free-slots')) {
+        console.log('📋 Raw response text for free-slots:', responseText);
+        console.log('📋 Response text length:', responseText.length);
+        console.log('📋 Response status:', response.status);
+      }
+      
       return result;
     } catch (error) {
       // Handle timeout

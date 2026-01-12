@@ -77,8 +77,11 @@ class GHLContacts {
 
   async findOrCreateContact(phone, email, name, company) {
     // Find existing or create new contact
-    console.log('Finding or creating contact:', { phone, email, name, company });
-    let contact = await this.findContact(phone, email);
+    // GHL requires email to be a valid email format - use placeholder if empty
+    const validEmail = email && email.includes('@') ? email : `no-email-${phone.replace(/[^0-9]/g, '')}@finishmaker.placeholder`;
+    
+    console.log('Finding or creating contact:', { phone, email, validEmail, name, company });
+    let contact = await this.findContact(phone, validEmail);
     
     const nameParts = name ? name.split(' ') : ['', ''];
     const firstName = nameParts[0] || '';
@@ -92,7 +95,7 @@ class GHLContacts {
           firstName: firstName,
           lastName: lastName,
           phone: phone,
-          email: email,
+          email: validEmail, // Use validated email (placeholder if needed)
           companyName: company,
           callStatus: 'Cold Call'
         });
